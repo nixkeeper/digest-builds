@@ -138,14 +138,24 @@ classifier (MIT), under nixkeeper's names, with a few more (C++, Rust,
 linker, Haskell and unittest failures, `$HOME`); on a sample of 100 failed
 builds (2026-10-08), 89 got a reason other than `other`.
 
-**The logs themselves.** With `BUILD_LOGS_DIR` set (the scheduled
-workflow sets it), each log read is also written there, gzipped, at
-`<attr>/<finished>-<system>-<build>.log.gz` (finished as
-`2026-11-11T1556`), with `index.json.gz` listing them: the whole log up to
-16 MB, else its first 1 MB and last 4 MB. They're meant for
-build-logs.nixkeeper.com, a folder per package; for now nothing is
-uploaded, and the job's summary says how many logs a run read and how big
-they are, raw and gzipped.
+**The logs themselves.** Each log read is also kept at
+[build-logs.nixkeeper.com](https://build-logs.nixkeeper.com/), a folder per
+package, at `<attr>/<finished>-<system>-<build>.log` (finished as
+`2026-11-11T1556`): the whole log up to 16 MB, else its first 1 MB and last
+4 MB. [`data/build-logs.json.gz`](https://raw.githubusercontent.com/nixkeeper/digest-builds/data/data/build-logs.json.gz)
+lists them, with each one's reason and size. A failed build without one is
+read from Hydra again, within the same 600 a run: one that couldn't be sent,
+or that was failing before the archive started. `meta.json`'s `buildLogs`
+says how many are kept and still to come.
+
+The site is a Cloudflare Worker over an R2 bucket ([`worker/`](worker)). Only
+a run with its token (the secret `BUILD_LOGS_TOKEN`) writes there; without
+it, a run reads the logs as before and keeps none. The Worker is deployed by
+hand when it changes:
+
+```bash
+nix run --inputs-from . nixpkgs#wrangler -- deploy --config worker/wrangler.jsonc
+```
 
 ## Running it
 

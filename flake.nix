@@ -81,6 +81,10 @@
                 python3 -m unittest discover -s tests -t . -v
                 touch $out
               '';
+          worker = pkgs.runCommand "build-logs-worker-tests" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+            node --test ${./worker}/test.mjs
+            touch $out
+          '';
           formatting = treefmt.config.build.check self;
           lint = pkgs.runCommand "nixkeeper-hydra-lint" { nativeBuildInputs = linters; } ''
             cd ${self}

@@ -1,0 +1,12 @@
+// The Worker at build-logs.nixkeeper.com (worker.mjs). Deployed by hand when
+// it changes (README.md), not by a workflow.
+{
+  "name": "build-logs",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "routes": [{ "pattern": "build-logs.nixkeeper.com", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "LOGS", "bucket_name": "build-logs" }],
+  // Only on its own domain.
+  "workers_dev": false,
+  "preview_urls": false
+}

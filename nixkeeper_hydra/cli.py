@@ -166,13 +166,27 @@ def look_up_reasons(rows, found, started, kept=None):
     """Read the logs of the failed builds reasons.wanted picks, at most
     MAX_LOGS and MAX_MINUTES since started, into found ({build: [finished,
     reason, excerpt, version]}); drop what it has on builds that aren't failed any
-    more. Each log read is also added to kept (an archive.Archive), if
-    given. Returns how many were read."""
+    more. Each log read is also added to kept (an archive.Archive), if given,
+    and then those of the failed builds it has no log of yet. Returns how many
+    were read."""
     current = {r["build"] for r in rows if r["status"] == "failed"}
     for build in set(found) - current:
         del found[build]
     read = in_a_row = 0
-    for row in reasons.wanted(rows, found)[:MAX_LOGS]:
+    todo = reasons.wanted(rows, found)
+    to_classify = {row["build"] for row in todo}
+    if kept is not None:
+        todo += [
+            r
+            for r in rows
+            if r["status"] == "failed"
+            and r["build"]
+            and r["build"] not in to_classify
+            and kept.wants(r)
+        ]
+    for row in todo[:MAX_LOGS]:
+        if row["build"] not in to_classify and kept.down:
+            break
         if time.monotonic() - started > MAX_MINUTES * 60:
             break
         if in_a_row >= MAX_FAILURES_IN_A_ROW:
@@ -186,6 +200,9 @@ def look_up_reasons(rows, found, started, kept=None):
             continue
         in_a_row = 0
         read += 1
+        if row["build"] not in to_classify:  # only for the archive
+            kept.add(row, log, found[row["build"]][1])
+            continue
         if log is None:
             reason, lines = reasons.NO_LOG, ""
         else:
@@ -201,30 +218,23 @@ def look_up_reasons(rows, found, started, kept=None):
                 )
                 reason, lines = reasons.OTHER, f"not classified: over {LOG_SECONDS} s"
         found[row["build"]] = [row["finished"], reason, lines, reasons.VERSION]
-        if kept is not None and log is not None:
-            try:
-                kept.add(row, log, reason)
-            except OSError as e:  # a full disk: the digest goes on without
-                print(
-                    f"::warning::build {row['build']}: not archived: {e}",
-                    file=sys.stderr,
-                )
+        if kept is not None:
+            kept.add(row, log, reason)
     return read
 
 
-def archive_from_env():
-    """The archive the logs read go to: BUILD_LOGS_DIR's, or None (unset:
-    none kept, as in the tests and local runs)."""
-    directory = os.environ.get("BUILD_LOGS_DIR")
-    return archive.Archive(directory) if directory else None
+def archive_from_env(directory):
+    """The archive the logs read go to, its index in directory, or None
+    without BUILD_LOGS_TOKEN (the tests, local runs, forks)."""
+    token = os.environ.get("BUILD_LOGS_TOKEN")
+    return archive.Archive(directory, token) if token else None
 
 
 def report_archive(kept):
-    """Write kept's index and say what it holds: printed, and in the job's
-    summary on GitHub Actions (GITHUB_STEP_SUMMARY)."""
+    """Say what the run archived: printed, and in the job's summary on GitHub
+    Actions (GITHUB_STEP_SUMMARY)."""
     if kept is None:
         return
-    kept.write_index()
     lines = kept.summary()
     print("  " + lines[0])
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -249,12 +259,15 @@ def due(latest, meta, now):
     return None
 
 
-def publish(directory, rows, found, meta, read, pending, never, asked, because=None):
+def publish(
+    directory, rows, found, meta, read, pending, never, asked, because=None, kept=None
+):
     """Write the digest: rows with their blockedBy (from found), meta with
     how many dependency failures are known and still to read, and how many
     last successes are known, never were, and are still to ask (never,
     asked: look_up_last_success's); and why failed builds failed (because:
-    look_up_reasons' found, {} for none read yet), with how many of each."""
+    look_up_reasons' found, {} for none read yet), with how many of each; and
+    the index of the logs kept (an archive.Archive), if given."""
     because = {} if because is None else because
     for r in rows:
         r.update(reasons.columns(r, because))
@@ -279,6 +292,9 @@ def publish(directory, rows, found, meta, read, pending, never, asked, because=N
     lastsuccess.mark_never(rows, never)
     meta["lastSuccess"] = lastsuccess.counts(rows, never)
     meta["reasons"] = reasons.counts(rows)
+    if kept is not None:
+        meta["buildLogs"] = kept.counts(rows)
+        kept.write(rows)
     blocked.write(directory, found)
     lastsuccess.write(directory, never)
     reasons.write(directory, because)
@@ -308,7 +324,7 @@ def main(argv=None):
     found = blocked.read(directory)
     never = lastsuccess.read(directory)
     because = reasons.read(directory)
-    kept = archive_from_env()
+    kept = archive_from_env(directory)
     # The branches first, on their own: a failure keeps their last files.
     branches.update_all(directory, now, due, previous, meta.get("eval"))
     latest = hydra.latest_eval()
@@ -326,7 +342,9 @@ def main(argv=None):
         if not read and not asked and not logs:
             print(f"Evaluation {latest}: nothing new since {meta['fetchedAt']}.")
             return 0
-        publish(directory, rows, found, meta, read, pending, never, asked, because)
+        publish(
+            directory, rows, found, meta, read, pending, never, asked, because, kept
+        )
         return 0
     print(f"Reading evaluation {latest}: {why}...")
     with tempfile.TemporaryDirectory() as tmp:
@@ -373,6 +391,7 @@ def main(argv=None):
         never,
         asked,
         because,
+        kept,
     )
     print(
         "  "
