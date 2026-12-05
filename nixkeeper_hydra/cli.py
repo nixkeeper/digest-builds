@@ -206,7 +206,8 @@ def look_up_reasons(rows, found, started, kept=None):
             kept.add(row, log, found[row["build"]][1])
             continue
         before = found.get(row["build"])
-        if log is None and before and before[0] == row["finished"]:
+        again = before and before[0] == row["finished"]
+        if log is None and again:
             # Read again under newer rules, but gone: what was read stands,
             # marked read under them, so it isn't asked for again.
             found[row["build"]] = before[:3] + [reasons.VERSION]
@@ -219,6 +220,10 @@ def look_up_reasons(rows, found, started, kept=None):
                     log.tail, deadline=time.monotonic() + LOG_SECONDS
                 )
             except reasons.TooSlow:
+                if again:
+                    # The same: what was read stands.
+                    found[row["build"]] = before[:3] + [reasons.VERSION]
+                    continue
                 print(
                     f"::warning::build {row['build']}: its log took over "
                     f"{LOG_SECONDS} s to classify, left as {reasons.OTHER}",

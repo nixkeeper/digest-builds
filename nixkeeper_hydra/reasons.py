@@ -314,7 +314,8 @@ def missing_deps(log):
         return ""
     deps = []
     for line in lines[at + 1 :]:
-        if not line[:1].isspace():
+        # The list ends at the first line that isn't indented, or is blank.
+        if not line[:1].isspace() or not line.strip():
             break
         deps += [d.strip() for d in CONTROL.sub("", line).split(",") if d.strip()]
     return ", ".join(deps)[:MISSING_DEPS_WIDTH]

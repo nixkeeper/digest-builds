@@ -219,7 +219,7 @@ class Bookkeeping(unittest.TestCase):
             "    QuickCheck >=2.14.3 && <2.15,\n"
             "    \x1b[1mbytestring >=0.11.5 && <0.12\x1b[0m,\n"
             "\tcontainers >=0.6.7 && <0.7\n"
-            "\n"
+            "    \n"
             "    after a blank line, not one\n"
         )
         self.assertEqual(
@@ -342,6 +342,21 @@ class LookUp(unittest.TestCase):
         )
         self.assertEqual(found["2"][1], "hash")  # the next log is still read
         self.assertIn("::warning::build 1: its log took over", err.getvalue())
+
+    def test_read_again_too_slow_keeps_what_was_read(self):
+        rows = [row("a", "failed", "1")]
+        found = {"1": [FINISHED, "haskellDeps", "Error: [Cabal-8010]", 2]}
+        with (
+            mock.patch.object(hydra, "build_drv", return_value="/nix/store/x.drv"),
+            mock.patch.object(hydra, "build_log", return_value=log(HASH)),
+            mock.patch.object(reasons, "classify", side_effect=reasons.TooSlow),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            cli.look_up_reasons(rows, found, time.monotonic())
+        self.assertEqual(
+            found["1"],
+            [FINISHED, "haskellDeps", "Error: [Cabal-8010]", reasons.VERSION],
+        )
 
     def test_published_with_counts_and_the_cache(self):
         rows = [row("a", "failed", "1"), row("b", "failed", "2")]
