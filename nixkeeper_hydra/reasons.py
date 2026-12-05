@@ -35,9 +35,20 @@ EXCERPT_WIDTH = 200
 # one line of 4.2 million characters, hours for that pattern alone.
 MATCH_WIDTH = 1000
 # The rules' version, kept with each log read (reasons.json's fourth
-# value): 2 since pytest's excerpt starts at its failed tests (2026-10-23).
-# An excerpt an older version made that it changes is read again, once.
-VERSION = 2
+# value): 2 since pytest's excerpt starts at its failed tests (2026-10-23),
+# 3 since Cabal's missing dependencies are kept (missing_deps, 2026-12-05).
+# A log an older version read that it now says better is read again, once.
+VERSION = 3
+# Cabal's list of the dependencies a Haskell package's bounds rule out, one
+# per line or several on a line, comma-separated, each indented:
+#
+#     Error: [Cabal-8010]
+#     Encountered missing or private dependencies:
+#         QuickCheck >=2.14.3 && <2.15,
+#         base >=4.14 && <4.20
+MISSING_DEPS = "Encountered missing or private dependencies:"
+# At most so many characters of the list are kept.
+MISSING_DEPS_WIDTH = 2000
 # A reason for a log Hydra doesn't have (gone, or never kept).
 NO_LOG = "noLog"
 OTHER = "other"
@@ -291,15 +302,35 @@ def classify(log, deadline=None):
     return OTHER, excerpt(lines, max(0, last - EXCERPT_LINES + 1))
 
 
+def missing_deps(log):
+    """The dependencies Cabal says a package's bounds rule out, from its log
+    (text), as Cabal writes them, ", "-separated: "QuickCheck >=2.14.3 &&
+    <2.15, base >=4.14 && <4.20". "" when it says none."""
+    lines = ANSI.sub("", log).splitlines()
+    at = next(
+        (i for i in range(len(lines) - 1, -1, -1) if MISSING_DEPS in lines[i]), None
+    )
+    if at is None:
+        return ""
+    deps = []
+    for line in lines[at + 1 :]:
+        if not line[:1].isspace():
+            break
+        deps += [d.strip() for d in CONTROL.sub("", line).split(",") if d.strip()]
+    return ", ".join(deps)[:MISSING_DEPS_WIDTH]
+
+
 def outdated(seen):
-    """Whether what was read (found's [finished, reason, excerpt, version])
-    is one the rules now say better: a pytest excerpt of only its count of
-    failed tests, read before VERSION 2."""
+    """Whether what was read (found's [finished, reason, excerpt, version,
+    missingDeps?]) is one the rules now say better: a pytest excerpt of only
+    its count of failed tests, read before VERSION 2; Cabal's missing
+    dependencies, not kept before VERSION 3."""
+    version = seen[3] if len(seen) > 3 else 1
     return (
-        len(seen) < 4
+        version < 2
         and seen[1] == "tests"
         and re.match(r"=+ .*(errors?|failed)", seen[2] or "") is not None
-    )
+    ) or (version < 3 and seen[1] == "haskellDeps")
 
 
 def wanted(rows, found):
@@ -319,13 +350,17 @@ def wanted(rows, found):
 
 
 def columns(row, found):
-    """A row's failedBecause and failedExcerpt: what its log said, for a
-    failed build read as it finished; else empty."""
+    """A row's failedBecause, failedExcerpt and missingDeps: what its log
+    said, for a failed build read as it finished; else empty."""
     seen = found.get(row["build"]) if row["status"] == "failed" else None
     if not seen or seen[0] != row["finished"]:
-        return {"failedBecause": "", "failedExcerpt": ""}
+        return {"failedBecause": "", "failedExcerpt": "", "missingDeps": ""}
     # Cleaned here too: excerpts read before CONTROL was.
-    return {"failedBecause": seen[1], "failedExcerpt": CONTROL.sub("", seen[2])}
+    return {
+        "failedBecause": seen[1],
+        "failedExcerpt": CONTROL.sub("", seen[2]),
+        "missingDeps": seen[4] if len(seen) > 4 else "",
+    }
 
 
 def counts(rows):
@@ -345,8 +380,9 @@ def counts(rows):
 
 
 def read(directory):
-    """reasons.json: {build id: [finished, reason, excerpt, version]}, or
-    {} (version: the rules', VERSION; none before 2)."""
+    """reasons.json: {build id: [finished, reason, excerpt, version,
+    missingDeps?]}, or {} (version: the rules', VERSION; none before 2;
+    missingDeps: missing_deps', for haskellDeps since 3)."""
     try:
         with open(os.path.join(directory, CACHE)) as f:
             return json.load(f)

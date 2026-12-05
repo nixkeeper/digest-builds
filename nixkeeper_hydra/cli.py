@@ -165,9 +165,11 @@ def look_up_last_success(rows, never, started):
 def look_up_reasons(rows, found, started, kept=None):
     """Read the logs of the failed builds reasons.wanted picks, at most
     MAX_LOGS and MAX_MINUTES since started, into found ({build: [finished,
-    reason, excerpt, version]}); drop what it has on builds that aren't failed any
-    more. Each log read is also added to kept (an archive.Archive), if given,
-    and then those of the failed builds it has no log of yet. Returns how many
+    reason, excerpt, version, missingDeps?]}); drop what it has on builds
+    that aren't failed any more. A log read again under newer rules
+    (reasons.outdated) that Hydra no longer has keeps what was read before.
+    Each log read is also added to kept (an archive.Archive), if given, and
+    then those of the failed builds it has no log of yet. Returns how many
     were read."""
     current = {r["build"] for r in rows if r["status"] == "failed"}
     for build in set(found) - current:
@@ -203,6 +205,12 @@ def look_up_reasons(rows, found, started, kept=None):
         if row["build"] not in to_classify:  # only for the archive
             kept.add(row, log, found[row["build"]][1])
             continue
+        before = found.get(row["build"])
+        if log is None and before and before[0] == row["finished"]:
+            # Read again under newer rules, but gone: what was read stands,
+            # marked read under them, so it isn't asked for again.
+            found[row["build"]] = before[:3] + [reasons.VERSION]
+            continue
         if log is None:
             reason, lines = reasons.NO_LOG, ""
         else:
@@ -218,6 +226,8 @@ def look_up_reasons(rows, found, started, kept=None):
                 )
                 reason, lines = reasons.OTHER, f"not classified: over {LOG_SECONDS} s"
         found[row["build"]] = [row["finished"], reason, lines, reasons.VERSION]
+        if reason == "haskellDeps":
+            found[row["build"]].append(reasons.missing_deps(log.tail))
         if kept is not None:
             kept.add(row, log, reason)
     return read

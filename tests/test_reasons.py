@@ -189,6 +189,46 @@ class Bookkeeping(unittest.TestCase):
         found = {"1": [FINISHED, "tests", count], "2": [FINISHED, "tests", count, 2]}
         self.assertEqual([r["attr"] for r in reasons.wanted(rows, found)], ["old"])
 
+    def test_wanted_again_for_cabals_missing_dependencies(self):
+        rows = [row("old", "failed", "1"), row("again", "failed", "2")]
+        found = {
+            "1": [FINISHED, "haskellDeps", "Error: [Cabal-8010]", 2],
+            "2": [FINISHED, "haskellDeps", "Error: [Cabal-8010]", 3, "base <4.20"],
+        }
+        self.assertEqual([r["attr"] for r in reasons.wanted(rows, found)], ["old"])
+
+    def test_missing_deps(self):
+        """Cabal's list, on one line or one per line, the last one said."""
+        one_line = (
+            "Configuring byline-1.1.3...\n"
+            "Error: [Cabal-8010]\n"
+            "Encountered missing or private dependencies:\n"
+            "    haskeline >=0.8 && <0.8.4, optparse-applicative >=0.18 && <0.19\n"
+            "CallStack (from HasCallStack):\n"
+        )
+        self.assertEqual(
+            reasons.missing_deps(one_line),
+            "haskeline >=0.8 && <0.8.4, optparse-applicative >=0.18 && <0.19",
+        )
+        per_line = (
+            "Encountered missing or private dependencies:\n"
+            "    old <1\n"
+            "Configuring again...\n"
+            "Error: [Cabal-8010]\n"
+            "Encountered missing or private dependencies:\n"
+            "    QuickCheck >=2.14.3 && <2.15,\n"
+            "    \x1b[1mbytestring >=0.11.5 && <0.12\x1b[0m,\n"
+            "\tcontainers >=0.6.7 && <0.7\n"
+            "\n"
+            "    after a blank line, not one\n"
+        )
+        self.assertEqual(
+            reasons.missing_deps(per_line),
+            "QuickCheck >=2.14.3 && <2.15, bytestring >=0.11.5 && <0.12, "
+            "containers >=0.6.7 && <0.7",
+        )
+        self.assertEqual(reasons.missing_deps("error: builder failed\n"), "")
+
     def test_columns_and_counts(self):
         rows = [row("a", "failed", "1"), row("b", "failed", "2"), row("c", "ok", "3")]
         found = {"1": [FINISHED, "hash", "error: hash mismatch"]}
@@ -196,6 +236,10 @@ class Bookkeeping(unittest.TestCase):
             r.update(reasons.columns(r, found))
         self.assertEqual(rows[0]["failedBecause"], "hash")
         self.assertEqual(rows[0]["failedExcerpt"], "error: hash mismatch")
+        self.assertEqual(rows[0]["missingDeps"], "")
+        self.assertEqual(rows[2]["missingDeps"], "")
+        cabal = {"1": [FINISHED, "haskellDeps", "Error: [Cabal-8010]", 3, "base <4.20"]}
+        self.assertEqual(reasons.columns(rows[0], cabal)["missingDeps"], "base <4.20")
         self.assertEqual(rows[1]["failedBecause"], "")
         self.assertEqual(
             reasons.counts(rows), {"known": 1, "pending": 1, "by": {"hash": 1}}
@@ -219,6 +263,45 @@ class LookUp(unittest.TestCase):
         self.assertEqual(found["1"][:2], [FINISHED, "hash"])
         self.assertEqual(found["2"], [FINISHED, reasons.NO_LOG, "", reasons.VERSION])
         self.assertNotIn("9", found)
+
+    def test_cabals_missing_dependencies_kept(self):
+        rows = [row("a", "failed", "1")]
+        cabal = (
+            "Error: [Cabal-8010]\n"
+            "Encountered missing or private dependencies:\n"
+            "    QuickCheck >=2.14.3 && <2.15\n"
+            "CallStack (from HasCallStack):\n"
+        )
+        found = {}
+        with (
+            mock.patch.object(hydra, "build_drv", return_value="/nix/store/a.drv"),
+            mock.patch.object(hydra, "build_log", return_value=log(cabal)),
+        ):
+            cli.look_up_reasons(rows, found, time.monotonic())
+        self.assertEqual(found["1"][1], "haskellDeps")
+        self.assertEqual(
+            found["1"][3:], [reasons.VERSION, "QuickCheck >=2.14.3 && <2.15"]
+        )
+
+    def test_read_again_but_gone_keeps_what_was_read(self):
+        """A log read again under newer rules that Hydra no longer has keeps
+        its reason, and isn't asked for again; a restarted build's is noLog."""
+        rows = [row("a", "failed", "1"), row("b", "failed", "2")]
+        found = {
+            "1": [FINISHED, "haskellDeps", "Error: [Cabal-8010]", 2],
+            "2": ["2026-01-01T00:00:00+00:00", "compile", "error: x", 3],
+        }
+        with (
+            mock.patch.object(hydra, "build_drv", return_value="/nix/store/a.drv"),
+            mock.patch.object(hydra, "build_log", return_value=None),
+        ):
+            cli.look_up_reasons(rows, found, time.monotonic())
+        self.assertEqual(
+            found["1"],
+            [FINISHED, "haskellDeps", "Error: [Cabal-8010]", reasons.VERSION],
+        )
+        self.assertEqual(reasons.wanted(rows, found), [])
+        self.assertEqual(found["2"], [FINISHED, reasons.NO_LOG, "", reasons.VERSION])
 
     def test_at_most_so_many_and_gives_up_on_failures(self):
         rows = [row(f"p{i}", "failed", str(i)) for i in range(20)]
@@ -250,7 +333,12 @@ class LookUp(unittest.TestCase):
             self.assertEqual(cli.look_up_reasons(rows, found, time.monotonic()), 2)
         self.assertEqual(
             found["1"],
-            [FINISHED, "other", f"not classified: over {cli.LOG_SECONDS} s", 2],
+            [
+                FINISHED,
+                "other",
+                f"not classified: over {cli.LOG_SECONDS} s",
+                reasons.VERSION,
+            ],
         )
         self.assertEqual(found["2"][1], "hash")  # the next log is still read
         self.assertIn("::warning::build 1: its log took over", err.getvalue())
