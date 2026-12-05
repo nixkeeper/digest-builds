@@ -26,6 +26,9 @@ builds.csv.gz's columns:
     failedExcerpt         "cmake4", "hash", "patch", ..., "other"; "noLog"
                           when Hydra has none), and the lines that say so;
                           empty until its log is read
+    missingDeps           for a failed build whose reason is haskellDeps:
+                          the dependencies Cabal says its bounds rule out,
+                          as Cabal writes them, ", "-separated
 
 sorted by attr and system. The file is the same, byte for byte, when the
 builds are: unchanged data isn't published again."""
@@ -52,6 +55,7 @@ COLUMNS = (
     "blockedBy",
     "failedBecause",
     "failedExcerpt",
+    "missingDeps",
 )
 
 
