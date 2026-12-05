@@ -16,6 +16,7 @@ couldn't be sent isn't lost, and the builds that were failing before there
 was an archive get theirs."""
 
 import gzip
+import http.client
 import json
 import os
 import re
@@ -99,7 +100,8 @@ class Archive:
         body = gzip.compress(log.kept, compresslevel=9, mtime=0)
         try:
             self._put(where, body, reason, log.size)
-        except OSError as e:  # urllib's errors are OSErrors
+        except (OSError, http.client.HTTPException) as e:
+            # urllib's errors are OSErrors; an answer cut short isn't.
             self.in_a_row += 1
             refused = isinstance(e, urllib.error.HTTPError) and e.code == 401
             self.down = refused or self.in_a_row >= MAX_FAILURES_IN_A_ROW

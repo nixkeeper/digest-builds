@@ -2,6 +2,7 @@
 and cli.look_up_reasons adding the logs it reads."""
 
 import gzip
+import http.client
 import io
 import os
 import tempfile
@@ -123,6 +124,12 @@ class Kept(unittest.TestCase):
         self.assertEqual(site.asked, archive.MAX_FAILURES_IN_A_ROW)
         self.assertTrue(kept.down)
         self.assertTrue(kept.wants(row("hello", build="0")))
+
+    def test_answer_cut_short(self):
+        kept = archive.Archive(self.dir, "secret")
+        with Site(http.client.IncompleteRead(b"Ke", 3)):
+            kept.add(row("hello"), LOG, "hash")
+        self.assertTrue(kept.wants(row("hello")))
 
     def test_token_refused(self):
         kept = archive.Archive(self.dir, "wrong")
