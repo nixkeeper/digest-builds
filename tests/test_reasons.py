@@ -295,11 +295,14 @@ class LookUp(unittest.TestCase):
             mock.patch.object(hydra, "build_drv", return_value="/nix/store/a.drv"),
             mock.patch.object(hydra, "build_log", return_value=None),
         ):
-            cli.look_up_reasons(rows, found, time.monotonic())
+            kept = mock.Mock(down=False)
+            cli.look_up_reasons(rows, found, time.monotonic(), kept)
         self.assertEqual(
             found["1"],
             [FINISHED, "haskellDeps", "Error: [Cabal-8010]", reasons.VERSION],
         )
+        # Gone for the archive too (an add with no log marks it so).
+        self.assertIn(mock.call(rows[0], None, "haskellDeps"), kept.add.call_args_list)
         self.assertEqual(reasons.wanted(rows, found), [])
         self.assertEqual(found["2"], [FINISHED, reasons.NO_LOG, "", reasons.VERSION])
 
@@ -352,11 +355,15 @@ class LookUp(unittest.TestCase):
             mock.patch.object(reasons, "classify", side_effect=reasons.TooSlow),
             mock.patch("sys.stderr", io.StringIO()),
         ):
-            cli.look_up_reasons(rows, found, time.monotonic())
+            kept = mock.Mock(down=False)
+            cli.look_up_reasons(rows, found, time.monotonic(), kept)
         self.assertEqual(
             found["1"],
             [FINISHED, "haskellDeps", "Error: [Cabal-8010]", reasons.VERSION],
         )
+        # The log read is still kept, under the reason that stands.
+        kept.add.assert_called_once()
+        self.assertEqual(kept.add.call_args.args[2], "haskellDeps")
 
     def test_published_with_counts_and_the_cache(self):
         rows = [row("a", "failed", "1"), row("b", "failed", "2")]

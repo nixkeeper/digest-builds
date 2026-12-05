@@ -211,6 +211,8 @@ def look_up_reasons(rows, found, started, kept=None):
             # Read again under newer rules, but gone: what was read stands,
             # marked read under them, so it isn't asked for again.
             found[row["build"]] = before[:3] + [reasons.VERSION]
+            if kept is not None:
+                kept.add(row, log, before[1])
             continue
         if log is None:
             reason, lines = reasons.NO_LOG, ""
@@ -221,8 +223,10 @@ def look_up_reasons(rows, found, started, kept=None):
                 )
             except reasons.TooSlow:
                 if again:
-                    # The same: what was read stands.
+                    # The same: what was read stands (the log still kept).
                     found[row["build"]] = before[:3] + [reasons.VERSION]
+                    if kept is not None:
+                        kept.add(row, log, before[1])
                     continue
                 print(
                     f"::warning::build {row['build']}: its log took over "
