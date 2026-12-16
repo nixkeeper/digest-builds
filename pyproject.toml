@@ -7,6 +7,12 @@ description = "A digest of Hydra's latest evaluation of nixpkgs master, for nixk
 license = "MIT"
 requires-python = ">=3.11"
 
+# The tests' coverage (nix build .#coverage), which CI uploads to Codecov.
+[tool.coverage.run]
+source = ["nixkeeper_hydra"]
+branch = true
+relative_files = true  # nixkeeper_hydra/..., as Codecov finds them
+
 [tool.ruff]
 line-length = 88  # Python's standard (Black / ruff default)
 
