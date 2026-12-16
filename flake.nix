@@ -55,6 +55,36 @@
       {
         formatter = treefmt.config.build.wrapper;
 
+        # The tests' coverage, for Codecov: the same tests as checks.tests,
+        # under coverage.py (its settings: pyproject.toml's [tool.coverage.*]).
+        # It writes coverage.xml at the top of its output, with paths relative
+        # to the checkout; CI uploads it. checks.tests decides whether the
+        # tests pass.
+        packages.coverage =
+          pkgs.runCommand "nixkeeper-hydra-coverage"
+            {
+              nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.coverage ])) ];
+              # The deadline tests run a server on 127.0.0.1, which macOS's
+              # sandbox blocks unless asked.
+              __darwinAllowLocalNetworking = true;
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  ./nixkeeper_hydra
+                  ./tests
+                  ./pyproject.toml
+                ];
+              };
+            }
+            ''
+              mkdir -p $out
+              cd $src
+              export COVERAGE_FILE=$TMPDIR/.coverage # the source is read-only
+              coverage run -m unittest discover -s tests -t . -v
+              coverage xml -o $out/coverage.xml
+              coverage report --format=total | sed 's/^/Total coverage: /; s/$/%/'
+            '';
+
         # `nix run`: brings the digest in ./data (or the folder given) up to
         # date, as the workflow does.
         apps.default = {
