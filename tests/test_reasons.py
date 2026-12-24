@@ -109,15 +109,19 @@ class Classify(unittest.TestCase):
         )
 
     def test_hints_must_all_be_there(self):
-        """A CMake error without CMake 4's words is CMake's configure error,
-        or nothing particular."""
-        plain = "CMake Error at CMakeLists.txt:5 (find_package):\n  no Foo\n"
+        """npm's error without the words beside it is nothing particular."""
+        plain = "npm error code ENOENT\n"
         self.assertEqual(reasons.classify(plain)[0], "other")
-        configure = (
-            plain
-            + "cmake flags: -GNinja\n-- Configuring incomplete, errors occurred!\n"
+        self.assertEqual(
+            reasons.classify("reading package-lock.json\n" + plain)[0], "npm"
         )
-        self.assertEqual(reasons.classify(configure)[0], "cmake")
+
+    def test_cmake_unless_another_reason_says_more(self):
+        plain = "CMake Error at CMakeLists.txt:5 (find_package):\n  no Foo\n"
+        self.assertEqual(reasons.classify(plain)[0], "cmake")
+        self.assertEqual(
+            reasons.classify("foo.c:3:1: error: oops\n" + plain)[0], "compile"
+        )
 
     def test_the_first_rule_in_order_wins(self):
         """Both a compile error and a missing file: the earlier rule says why."""
@@ -131,6 +135,164 @@ class Classify(unittest.TestCase):
         # No line says error: how it ended.
         ended = "a\nb\n\nsed: no input files\n"
         self.assertEqual(reasons.classify(ended), ("other", "b\n\nsed: no input files"))
+
+    def test_what_tools_say(self):
+        """A log's lines, as tools wrote them on Hydra (2026-12-24), and the
+        reason and first line they give."""
+        unmet = (
+            "Executing pypaBuildPhase\nERROR Unmet dependencies (checked against "
+            "/nix/store/x-python3-3.14.11/bin/python3.14):\n"
+        )
+        metadata = "Executing pythonMetadataCheckPhase\n"
+        pytest = "Executing pytestCheckPhase\npytest flags: -m pytest\n"
+        for reason, before, line, after in (
+            (
+                "pythonName",
+                metadata,
+                "No package metadata was found for pex-entysec",
+                "This usually means that the derivation's pname does not correspond "
+                "to the project name, as found on PyPI",
+            ),
+            (
+                "pythonMetadata",
+                metadata,
+                "Invalid version: '2016-01-04'",
+                "Make sure you follow the versioning rules.",
+            ),
+            (
+                "flit4",
+                unmet,
+                "\tflit_core<4,>=3.4",
+                "\t\twanted: <4,>=3.4\n\t\tfound: 4.2.0",
+            ),
+            (
+                "flit4",
+                unmet,
+                "\tflit_scm -> flit-core~=3.5",
+                "\t\twanted: ~=3.5\n\t\tfound: 4.2.0",
+            ),
+            (
+                "flit4",
+                "",
+                "flit_core.config.ConfigError: The [tool.flit.metadata] table is no "
+                "longer supported. Switch to the standard [project] table",
+                "ERROR Backend subprocess exited",
+            ),
+            (
+                "pythonDeps",
+                unmet,
+                "\tsetuptools<84,>=83",
+                "\t\twanted: <84,>=83\n\t\tfound: 84.2.1",
+            ),
+            (
+                "pythonDeps",
+                "Executing pythonRuntimeDepsCheck\nChecking runtime dependencies "
+                "for x.whl\n",
+                "  - foo not satisfied by version 2.0",
+                "",
+            ),
+            (
+                "pyo3",
+                "",
+                "  error: the configured Python interpreter version (3.15) is newer "
+                "than PyO3's maximum supported version (3.14)",
+                "warning: build failed, waiting for other jobs to finish...",
+            ),
+            (
+                "pytest",
+                pytest,
+                "INTERNALERROR> pytest.PytestDeprecationWarning: The configuration "
+                'option "asyncio_default_fixture_loop_scope" is unset.',
+                "",
+            ),
+            ("pytest", pytest, 'Error while loading plugin "pytest11".', ""),
+            (
+                "compilerCrash",
+                "",
+                "LLVM ERROR: Can't create a MachineFunction",
+                "PLEASE submit a bug report to https://github.com/llvm/",
+            ),
+            (
+                "compile",
+                "Building subPackage .\n",
+                "vendor/google.golang.org/grpc/x.go:271:18: undefined: http2.Foo",
+                "",
+            ),
+            ("compile", "", "FAIL\tgithub.com/etkecc/agru/e2e [setup failed]", "FAIL"),
+            ("compile", "", "Clock.hsc:259:16: error: undeclared 'TIMER'", ""),
+            ("tests", "", "    --- FAIL: TestDiff (0.00s)", "FAIL"),
+            ("tests", "", "FAIL\tgithub.com/x/create\t0.002s", "FAIL"),
+            (
+                "tests",
+                "The following tests FAILED:\n",
+                "\t 28 - coal-octree (Failed)",
+                "Errors while running CTest",
+            ),
+            ("tests", "", " Test Files  24 failed | 49 passed (73)", ""),
+            ("tests", "", "# FAIL:  2", "# XPASS: 0"),
+            ("tests", "", "Result: FAIL", "Failed 3/7 test programs."),
+            (
+                "home",
+                "",
+                "    x_test.go:61: mkdir /homeless-shelter: read-only file system",
+                "--- FAIL: TestTiers (0.00s)",
+            ),
+            (
+                "missingFile",
+                "",
+                "install: cannot stat 'libcue.so': No such file or directory",
+                "",
+            ),
+            (
+                "configure",
+                "",
+                "Package libnghttp2 was not found in the pkg-config search path.",
+                "",
+            ),
+            ("configure", "", "configure: error: GnuTLS found, but not gcrypt", ""),
+            (
+                "cargoDeps",
+                "",
+                "error: failed to select a version for the requirement `quote`",
+                "",
+            ),
+            (
+                "missingTool",
+                "",
+                "bash: line 1: gcc: command not found",
+                "make: *** [Makefile:104: uncom.o] Error 127",
+            ),
+            ("missingTool", "", "error: tool 'git' not found", ""),
+        ):
+            with self.subTest(line=line):
+                found, lines = reasons.classify(f"{before}{line}\n{after}\n")
+                self.assertEqual((found, lines.splitlines()[0]), (reason, line))
+
+    def test_what_only_looks_like_a_reason(self):
+        """Passing tests' counts, a skipped test's "not installed", and a
+        command not found that stopped nothing."""
+        for text in (
+            "# FAIL:  0\n# ERROR: 0\nFail: 0\n Tests  632 passed (632)\n",
+            "Executing pythonRuntimeDepsCheck\nChecking runtime dependencies for x\n"
+            "SKIPPED [71] tests/x.py:90: node not installed - install Node.js\n",
+            "bash: line 1: pkgutil: command not found\nmake: *** [deps] Error 1\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(reasons.classify(text)[0], "other")
+
+    def test_read_again_under_version_4(self):
+        """What its rules take logs from, after the builds never read."""
+        rows = [row(a, "failed", str(i)) for i, a in enumerate("abcdef")]
+        found = {
+            "0": [FINISHED, "other", "x", 3],
+            "1": [FINISHED, "pythonDeps", "  - foo not installed", 3],
+            "2": [FINISHED, "pythonDeps", "SKIPPED [1] node not installed", 3],
+            "3": [FINISHED, "compile", "x", 3],
+            "4": [FINISHED, "other", "x", 4],
+        }
+        self.assertEqual(
+            [r["build"] for r in reasons.wanted(rows, found)], ["5", "0", "2"]
+        )
 
     def test_control_characters_dropped(self):
         log = "a.c:1:1: error: bad\x00 byte\x07\nnext\tline\n"

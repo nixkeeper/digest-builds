@@ -106,6 +106,11 @@ class Kept(unittest.TestCase):
             {"kept": 2, "gzip": sum(map(len, site.logs.values())), "pending": 1},
         )
         self.assertEqual(again.summary(), ["Build logs: none archived this run."])
+        # Read again under newer rules: not sent again, but the index says why.
+        with Site() as site:
+            again.add(big, LOG, "pythonName")
+        self.assertEqual(site.asked, 0)
+        self.assertEqual(again.logs[archive.path(big)]["reason"], "pythonName")
 
     def test_no_log_on_hydra(self):
         kept = archive.Archive(self.dir, "secret")

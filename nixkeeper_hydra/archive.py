@@ -90,13 +90,15 @@ class Archive:
 
     def add(self, row, log, reason):
         """Send log (hydra.Log, or None: Hydra has none) of row's build, with
-        reason. One that can't be sent is left for the next run."""
+        reason. One that can't be sent is left for the next run; one already
+        kept only gets its reason in the index brought up to date."""
+        if (where := path(row)) in self.logs:
+            self.logs[where]["reason"] = reason
         if not self.wants(row) or self.down:
             return
         if log is None:
             self.gone[row["build"]] = row["finished"]
             return
-        where = path(row)
         body = gzip.compress(log.kept, compresslevel=9, mtime=0)
         try:
             self._put(where, body, reason, log.size)

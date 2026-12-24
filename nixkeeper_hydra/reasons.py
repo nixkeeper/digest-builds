@@ -37,8 +37,9 @@ MATCH_WIDTH = 1000
 # The rules' version, kept with each log read (reasons.json's fourth
 # value): 2 since pytest's excerpt starts at its failed tests (2026-10-23),
 # 3 since Cabal's missing dependencies are kept (missing_deps, 2026-12-05).
+# 4 since the rules of 2026-12-24 (pythonName, flit4, pytest, ...).
 # A log an older version read that it now says better is read again, once.
-VERSION = 3
+VERSION = 4
 # Cabal's list of the dependencies a Haskell package's bounds rule out, one
 # per line or several on a line, comma-separated, each indented:
 #
@@ -114,7 +115,7 @@ RULES = (
     ),
     Rule(
         "pythonDeps",
-        r"(not installed)|(not satisfied by version)",
+        r"^\s*- \S+ (not installed|not satisfied by version \S+)$",
         ("Checking runtime dependencies", "Executing pythonRuntimeDepsCheck"),
     ),
     Rule(
@@ -152,12 +153,51 @@ RULES = (
         r"but \.dist-info/METADATA specifies version",
         ("Executing pythonMetadataCheckPhase", "pyprojectVersionPatchHook"),
     ),
+    # nixpkgs' pythonMetadataCheckPhase: the installed package has another
+    # name than the derivation's pname, or its version isn't one PEP 440 knows.
     Rule(
-        "pythonMetadata",
-        r"importlib.metadata.PackageNotFoundError: No package metadata was found "
-        r"for",
+        "pythonName",
+        r"No package metadata was found for",
         ("pythonMetadataCheckPhase",),
     ),
+    Rule(
+        "pythonMetadata",
+        r"^Invalid version: '",
+        ("pythonMetadataCheckPhase",),
+    ),
+    # flit_core 4 dropped [tool.flit.metadata], and projects that ask for an
+    # older one refuse it.
+    Rule(
+        "flit4",
+        r"flit_core\.config\.ConfigError: The \[tool\.flit\.metadata\] table is no "
+        r"longer supported",
+    ),
+    Rule(
+        "flit4",
+        r"^\t(\S+ -> )*flit[-_]core\s*[<>=~!]",
+        ("ERROR Unmet dependencies", "\t\tfound: 4."),
+    ),
+    # pypa/build, which said "Missing dependencies:" before.
+    Rule(
+        "pythonDeps",
+        r"^\t(\S+ -> )*[A-Za-z0-9][\w.-]*(\[\S+\])?\s*([<>=~!]|$)",
+        ("ERROR Unmet dependencies",),
+    ),
+    Rule("pyo3", r"is newer than PyO3's maximum supported version"),
+    # pytest stopping before any test: a plugin or an option it doesn't take.
+    Rule(
+        "pytest",
+        r"^INTERNALERROR> [\w.]+(Error|Exception|Warning|Failed)\b",
+        ("pytest flags:",),
+    ),
+    Rule(
+        "pytest",
+        r"^(Error while loading plugin|ERROR: (Unknown marker|\S+: config option|usage:"
+        r"|Unknown config option))",
+        ("pytest flags:",),
+    ),
+    Rule("compilerCrash", r"(^LLVM ERROR: |internal compiler error: )"),
+    Rule("compilerCrash", r"^PLEASE submit a bug report to "),
     # Not in the dashboard's (2026-10-08, from a sample of Hydra's failed
     # builds): a header the compiler can't find, C++ and fatal errors,
     # Rust's, the linker's, and tests other than pytest's.
@@ -168,6 +208,8 @@ RULES = (
         r"(fatal )?error:",
     ),
     Rule("compile", r"error: could not compile `[^`]+`"),
+    Rule("compile", r"^FAIL\s+\S+ \[(build|setup) failed\]"),
+    Rule("compile", r"^\S+\.go:\d+:\d+: ", ("Building subPackage",)),
     Rule(
         "link",
         r"(collect2: error: ld returned \d+ exit status|ld(\.lld)?: error: "
@@ -203,6 +245,20 @@ RULES = (
         r"|no such file or directory|can't create)|(permission denied|read-only "
         r"file system|no such file or directory).*/homeless-shelter)",
     ),
+    # Go's, CTest's, Vitest's and Jest's, Automake's, Meson's, Perl's,
+    # cargo-nextest's.
+    Rule("tests", r"^\s*--- FAIL: "),
+    Rule("tests", r"^FAIL\s+\S+\s+\d+\.\d+s$"),
+    Rule(
+        "tests",
+        r"^Errors while running CTest",
+        start=r"^The following tests FAILED:",
+    ),
+    Rule("tests", r"^\s*(Test Files|Tests:?|Test Suites:)\s+\d+ failed"),
+    Rule("tests", r"^# (FAIL|ERROR|fail):?\s+[1-9]"),
+    Rule("tests", r"^(Fail|FAIL):\s+[1-9]\d*\s*$"),
+    Rule("tests", r"^Result: FAIL$"),
+    Rule("tests", r"^error: test run failed$"),
     Rule(
         "header",
         r": No such file or directory",
@@ -231,6 +287,41 @@ RULES = (
     Rule("substitute", r"substituteStream\(\) in derivation", ("ERROR:",)),
     Rule("substitute", r"substitute\(\): ERROR:", ("does not exist",)),
     Rule("missingFile", r"No such file or directory", ("error:",)),
+    Rule(
+        "missingFile",
+        r"^(install|cp|mv|ln|chmod|mkdir|rm|sed|cat|tar|find|patchShebangs|strip)"
+        r": (cannot |can't |missing destination file operand)",
+    ),
+    Rule(
+        "configure",
+        r"(^configure: error: |^\S*meson\.build:\d+:\d+: ERROR: "
+        r"|was not found in the pkg-config search path"
+        r"|^Missing dependenc(y|ies) on (a )?foreign librar"
+        r"|^The pkg-config package .* is required but )",
+    ),
+    Rule(
+        "cargoDeps",
+        r"^error: (failed to select a version|no matching package|failed to get `"
+        r"|the lock file .* needs to be updated|the package '[^']+' does not contain)",
+    ),
+    # Compilers' other ways of saying so: Haskell's .hsc, Java, C++ headers
+    # without an extension, an option they don't take, a crate's build.rs.
+    Rule("compile", r"^\S+:\d+:\d+: (fatal )?error: "),
+    Rule("compile", r"^\s*\S+\.java:\d+: error: "),
+    Rule("compile", r"^(cc1(plus)?|gcc|g\+\+|clang(\+\+)?): error: "),
+    Rule(
+        "compile", r"^error: (unknown|invalid|unsupported) (\w+ )*(option|argument) '-"
+    ),
+    Rule("compile", r"^error: failed to run custom build command for "),
+    Rule("npm", r"^ERROR: pnpm failed to install dependencies"),
+    Rule("cmake", r"^CMake (Error at |Generate step failed)"),
+    # A shell's "command not found" may be harmless; make's Error 127 says
+    # it was what stopped it.
+    Rule("missingTool", r": command not found$", ("Error 127",)),
+    Rule(
+        "missingTool",
+        r"(error: tool '[^']+' not found$|: could not execute: \S+$)",
+    ),
     Rule(
         "symlinks",
         r"ERROR: noBrokenSymlinks: found \d+ dangling symlinks, \d+ reflexive "
@@ -325,28 +416,39 @@ def outdated(seen):
     """Whether what was read (found's [finished, reason, excerpt, version,
     missingDeps?]) is one the rules now say better: a pytest excerpt of only
     its count of failed tests, read before VERSION 2; Cabal's missing
-    dependencies, not kept before VERSION 3."""
+    dependencies, not kept before VERSION 3; the reasons VERSION 4's rules
+    take logs from: "other" above all, and a Python dependency's when its
+    excerpt isn't nixpkgs' runtime check's ("- foo not installed")."""
     version = seen[3] if len(seen) > 3 else 1
+    reason, lines = seen[1], seen[2] or ""
     return (
-        version < 2
-        and seen[1] == "tests"
-        and re.match(r"=+ .*(errors?|failed)", seen[2] or "") is not None
-    ) or (version < 3 and seen[1] == "haskellDeps")
+        (
+            version < 2
+            and reason == "tests"
+            and re.match(r"=+ .*(errors?|failed)", lines) is not None
+        )
+        or (version < 3 and reason == "haskellDeps")
+        or (
+            version < 4
+            and (
+                reason in (OTHER, "home", "missingFile", "substitute")
+                or (reason == "pythonDeps" and not lines.lstrip().startswith("- "))
+            )
+        )
+    )
 
 
 def wanted(rows, found):
     """The failed rows whose log to read: not read for this build as it
-    finished (found: read's), or read with rules that now say it better
-    (outdated)."""
-    return [
-        r
-        for r in rows
-        if r["status"] == "failed"
-        and r["build"]
-        and (
-            (found.get(r["build"]) or [None])[0] != r["finished"]
-            or outdated(found[r["build"]])
-        )
+    finished (found: read's), then those read with rules that now say it
+    better (outdated)."""
+    failed = [r for r in rows if r["status"] == "failed" and r["build"]]
+
+    def unread(r):
+        return (found.get(r["build"]) or [None])[0] != r["finished"]
+
+    return [r for r in failed if unread(r)] + [
+        r for r in failed if not unread(r) and outdated(found[r["build"]])
     ]
 
 

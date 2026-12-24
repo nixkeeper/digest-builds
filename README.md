@@ -24,7 +24,7 @@ On the `data` branch:
   | `name` | what it builds (`wesnoth-1.18.8`): master's version |
   | `lastSuccessBuild`, `lastSuccessAt`, `lastSuccessName` | for a build that isn't ok, the job's last successful build, when it finished, and its name; `lastSuccessAt` is `never` (the others empty) when Hydra says the job never succeeded; all empty while it isn't known yet (below) |
   | `blockedBy` | for a `dependency` build, which dependency failed: the nixpkgs attribute of its job (`python314Packages.python-ldap`), or its derivation's name when no job of that platform builds it (`source`, a download; `python3.12-anyio-4.14.2`); several space-separated; empty until its page is read (below) |
-  | `failedBecause`, `failedExcerpt` | for a `failed` build, why, from its log: `compile`, `tests`, `link`, `header`, `cmake4` (CMake 4 dropped CMake < 3.5), `cmake`, `boost`, `pythonImport`, `pythonDeps`, `pythonBuild`, `pythonMetadata`, `haskellDeps`, `npm`, `lisp`, `home` (writes to `$HOME`), `download`, `hash`, `patch`, `substitute`, `missingFile`, `symlinks`, `patchelf`, `autotools`, `disk` (Hydra's side), or `other` (none of those); `noLog` when Hydra has no log. `failedExcerpt` is up to three lines that say so (the one a rule matched and those after it; for pytest's tests, its failed tests from its short test summary, then its count; or for `other` the last error line, or how the log ended). Both empty until its log is read (below) |
+  | `failedBecause`, `failedExcerpt` | for a `failed` build, why, from its log: `compile`, `tests`, `link`, `header`, `cmake4` (CMake 4 dropped CMake < 3.5), `cmake`, `boost`, `configure` (autotools, Meson or pkg-config stopped, mostly at a library that isn't there), `compilerCrash`, `pythonImport`, `pythonDeps`, `pythonBuild`, `pythonMetadata` (its version isn't the derivation's), `pythonName` (its name isn't the derivation's `pname`), `flit4` (flit_core 4 refuses it), `pyo3` (its PyO3 doesn't know this Python yet), `pytest` (pytest stopped before running a test), `haskellDeps`, `cargoDeps`, `npm`, `lisp`, `home` (writes to `$HOME`), `download`, `hash`, `patch`, `substitute`, `missingFile`, `missingTool`, `symlinks`, `patchelf`, `autotools`, `disk` (Hydra's side), or `other` (none of those); `noLog` when Hydra has no log. `failedExcerpt` is up to three lines that say so (the one a rule matched and those after it; for pytest's tests, its failed tests from its short test summary, then its count; or for `other` the last error line, or how the log ended). Both empty until its log is read (below) |
   | `missingDeps` | for a `failed` build whose reason is `haskellDeps`: the dependencies Cabal says the package's version bounds rule out, as Cabal writes them, `, `-separated (`QuickCheck >=2.14.3 && <2.15, base >=4.14 && <4.20`); empty otherwise |
 
 - [`data/meta.json`](https://raw.githubusercontent.com/nixkeeper/digest-builds/data/data/meta.json):
@@ -133,11 +133,13 @@ builds a run within the same 40 minutes, whether or not there's a new
 evaluation. About 4,700 failing on 2026-10-08 take several runs; after
 that, only those a new evaluation brings (a build Hydra doesn't redo keeps
 its id, and its log) and builds Hydra restarted (read again when they
-finish again). `data/reasons.json` keeps what each log said, with the rules' version: a log whose excerpt newer rules say better is read once more (pytest's excerpts, 349 of them, on 2026-10-23). Each line is matched on its first 1,000 characters, and each log gets 30 seconds: one that takes longer is `other`, its excerpt saying so (on 2026-10-26 a log of one 4.2-million-character line held every run from 11:15 until the job's timeout). The rules come
+finish again). `data/reasons.json` keeps what each log said, with the rules' version: a log whose excerpt newer rules say better is read once more (pytest's excerpts, 349 of them, on 2026-10-23; those `other` and a few more, about 1,400, for the rules of 2026-12-24), after those never read. Each line is matched on its first 1,000 characters, and each log gets 30 seconds: one that takes longer is `other`, its excerpt saying so (on 2026-10-26 a log of one 4.2-million-character line held every run from 11:15 until the job's timeout). The rules come
 from [nixpkgs-failure-dashboard](https://github.com/Sigmanificient/nixpkgs-failure-dashboard)'s
 classifier (MIT), under nixkeeper's names, with a few more (C++, Rust,
 linker, Haskell and unittest failures, `$HOME`); on a sample of 100 failed
-builds (2026-10-08), 89 got a reason other than `other`.
+builds (2026-10-08), 89 got a reason other than `other`. On 2026-12-24, 37% of
+3,713 were `other`, most of them for a few new causes; with rules for those,
+tried on the logs kept (below), 6% are.
 
 **The logs themselves.** Each log read is also kept at
 [build-logs.nixkeeper.com](https://build-logs.nixkeeper.com/), a folder per
