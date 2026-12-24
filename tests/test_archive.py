@@ -193,6 +193,53 @@ class LookUp(unittest.TestCase):
         self.assertEqual(self.found["3"][1], "hash")
         self.assertEqual(self.look_up(archive.Archive(self.dir, "t"), Site())[0], "1")
 
+    def outdated_and_kept(self):
+        """An archive with every row's log, their reasons from older rules
+        ("other", which the log says is a hash)."""
+        kept = archive.Archive(self.dir, "secret")
+        with Site() as site:
+            for r in self.rows:
+                kept.add(r, LOG, "other")
+                self.found[r["build"]] = [FINISHED, "other", "x", 3]
+        return kept, site.logs
+
+    def test_read_again_from_the_archive(self):
+        kept, logs = self.outdated_and_kept()
+
+        def urlopen(request, timeout):
+            self.assertEqual(request.get_method(), "GET")
+            return io.BytesIO(logs[request.full_url.removeprefix(archive.URL + "/")])
+
+        site = Site()
+        site.urlopen = urlopen
+        self.assertEqual(self.look_up(kept, site), [])  # Hydra isn't asked
+        for build in "123":
+            self.assertEqual(self.found[build][1], "hash")
+            self.assertEqual(self.found[build][3], reasons.VERSION)
+        self.assertEqual({e["reason"] for e in kept.logs.values()}, {"hash"})
+
+    def test_what_the_archive_cannot_give_comes_from_hydra(self):
+        kept, logs = self.outdated_and_kept()
+
+        def urlopen(request, timeout):
+            if "/before/" in request.full_url:
+                raise urllib.error.HTTPError("", 404, "Not Found", {}, None)
+            body = logs[request.full_url.removeprefix(archive.URL + "/")]
+            return io.BytesIO(body[:-9] if "/new/" in request.full_url else body)
+
+        site = Site()
+        site.urlopen = urlopen
+        # One gone there, and one cut short.
+        self.assertEqual(self.look_up(kept, site), ["1", "3"])
+        self.assertEqual({self.found[b][1] for b in "123"}, {"hash"})
+
+    def test_archive_down_hydra_is_asked(self):
+        kept, _ = self.outdated_and_kept()
+        self.assertEqual(self.look_up(kept, Site(OSError("down"))), ["1", "2", "3"])
+        self.assertEqual(self.found["1"][1], "hash")
+        # Gone from Hydra too: what was read stands, and isn't asked again.
+        self.assertEqual(self.found["2"], [FINISHED, "other", "x", reasons.VERSION])
+
     def test_without_a_token_as_before(self):
         self.assertEqual(self.look_up(None, Site()), ["3"])
         for env in ({}, {"BUILD_LOGS_TOKEN": ""}):  # a secret not set is empty

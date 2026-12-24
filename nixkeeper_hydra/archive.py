@@ -24,8 +24,9 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
-from .hydra import USER_AGENT
+from .hydra import USER_AGENT, Log
 
 URL = "https://build-logs.nixkeeper.com"
 INDEX = "build-logs.json.gz"
@@ -87,6 +88,25 @@ class Archive:
             and where not in self.logs
             and self.gone.get(row["build"]) != row["finished"]
         )
+
+    def read(self, row):
+        """The log kept of row's build (hydra.Log), or None when there's none
+        here or it can't be read: Hydra is asked for it then."""
+        where = path(row)
+        entry = self.logs.get(where)
+        if entry is None:
+            return None
+        request = urllib.request.Request(
+            f"{self.url}/{urllib.parse.quote(where)}",
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+                body = gzip.decompress(answer.read())
+        except (OSError, EOFError, zlib.error, http.client.HTTPException) as e:
+            print(f"  {where}: not read from the archive: {e}", file=sys.stderr)
+            return None
+        return Log(body, entry["bytes"], entry.get("truncated", False))
 
     def add(self, row, log, reason):
         """Send log (hydra.Log, or None: Hydra has none) of row's build, with

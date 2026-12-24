@@ -457,7 +457,7 @@ class LookUp(unittest.TestCase):
             mock.patch.object(hydra, "build_drv", return_value="/nix/store/a.drv"),
             mock.patch.object(hydra, "build_log", return_value=None),
         ):
-            kept = mock.Mock(down=False)
+            kept = mock.Mock(down=False, logs={})
             cli.look_up_reasons(rows, found, time.monotonic(), kept)
         self.assertEqual(
             found["1"],
@@ -517,7 +517,7 @@ class LookUp(unittest.TestCase):
             mock.patch.object(reasons, "classify", side_effect=reasons.TooSlow),
             mock.patch("sys.stderr", io.StringIO()),
         ):
-            kept = mock.Mock(down=False)
+            kept = mock.Mock(down=False, logs={})
             cli.look_up_reasons(rows, found, time.monotonic(), kept)
         self.assertEqual(
             found["1"],
