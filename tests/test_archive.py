@@ -106,6 +106,11 @@ class Kept(unittest.TestCase):
             {"kept": 2, "gzip": sum(map(len, site.logs.values())), "pending": 1},
         )
         self.assertEqual(again.summary(), ["Build logs: none archived this run."])
+        # Read again under newer rules: not sent again, but the index says why.
+        with Site() as site:
+            again.add(big, LOG, "pythonName")
+        self.assertEqual(site.asked, 0)
+        self.assertEqual(again.logs[archive.path(big)]["reason"], "pythonName")
 
     def test_no_log_on_hydra(self):
         kept = archive.Archive(self.dir, "secret")
@@ -187,6 +192,95 @@ class LookUp(unittest.TestCase):
         self.assertEqual(self.look_up(kept, Site(refused)), ["3"])
         self.assertEqual(self.found["3"][1], "hash")
         self.assertEqual(self.look_up(archive.Archive(self.dir, "t"), Site())[0], "1")
+
+    def outdated_and_kept(self):
+        """An archive with every row's log, their reasons from older rules
+        ("other", which the log says is a hash)."""
+        kept = archive.Archive(self.dir, "secret")
+        with Site() as site:
+            for r in self.rows:
+                kept.add(r, LOG, "other")
+                self.found[r["build"]] = [FINISHED, "other", "x", 3]
+        return kept, site.logs
+
+    def test_read_again_from_the_archive(self):
+        kept, logs = self.outdated_and_kept()
+
+        def urlopen(request, timeout):
+            self.assertEqual(request.get_method(), "GET")
+            return io.BytesIO(logs[request.full_url.removeprefix(archive.URL + "/")])
+
+        site = Site()
+        site.urlopen = urlopen
+        self.assertEqual(self.look_up(kept, site), [])  # Hydra isn't asked
+        for build in "123":
+            self.assertEqual(self.found[build][1], "hash")
+            self.assertEqual(self.found[build][3], reasons.VERSION)
+        self.assertEqual({e["reason"] for e in kept.logs.values()}, {"hash"})
+
+    def test_what_the_archive_cannot_give_comes_from_hydra(self):
+        kept, logs = self.outdated_and_kept()
+
+        site = Site()
+        sent = site.urlopen
+
+        def urlopen(request, timeout):
+            if request.get_method() == "PUT":
+                return sent(request, timeout)
+            if "/before/" in request.full_url:
+                raise urllib.error.HTTPError("", 404, "Not Found", {}, None)
+            body = logs[request.full_url.removeprefix(archive.URL + "/")]
+            return io.BytesIO(body[:-9] if "/new/" in request.full_url else body)
+
+        site.urlopen = urlopen
+        # One gone there, and one cut short.
+        self.assertEqual(self.look_up(kept, site), ["1", "3"])
+        self.assertEqual({self.found[b][1] for b in "123"}, {"hash"})
+        self.assertEqual(list(site.logs), [archive.path(self.rows[0])])  # sent again
+
+    def test_archive_down_hydra_is_asked(self):
+        kept, _ = self.outdated_and_kept()
+        self.assertEqual(self.look_up(kept, Site(OSError("down"))), ["1", "2", "3"])
+        self.assertEqual(self.found["1"][1], "hash")
+        # Gone from Hydra, but the archive has it: for the next run.
+        self.assertEqual(self.found["2"], [FINISHED, "other", "x", 3])
+
+    def test_built_again_is_read_from_hydra(self):
+        """Within the same minute, its path is the build's before."""
+        kept, _ = self.outdated_and_kept()
+        self.rows = [{**self.rows[0], "finished": FINISHED.replace(":00+", ":30+")}]
+        self.assertEqual(archive.path(self.rows[0]), archive.path(row("before", "1")))
+        self.assertEqual(self.look_up(kept, Site(OSError("not asked"))), ["1"])
+        self.assertEqual(self.found["1"][0], self.rows[0]["finished"])
+
+    def test_no_time_left_for_the_archive(self):
+        kept, _ = self.outdated_and_kept()
+        read = mock.Mock(return_value=LOG)
+        with mock.patch.object(kept, "read", read):
+            with mock.patch.object(cli, "ARCHIVE_MINUTES", -1):
+                self.assertEqual(
+                    cli.judge_again(self.rows, self.found, time.monotonic(), kept), 0
+                )
+            read.assert_not_called()
+            # It ran out while they downloaded: none is judged.
+            now = time.monotonic()
+            late = now + cli.ARCHIVE_MINUTES * 60 + 1
+            with mock.patch.object(
+                cli.time, "monotonic", side_effect=[now, now, late, late, late]
+            ):
+                self.assertEqual(cli.judge_again(self.rows, self.found, now, kept), 0)
+        self.assertEqual(self.found["1"][3], 3)
+
+    def test_longer_than_any_log_kept(self):
+        kept, logs = self.outdated_and_kept()
+        r = self.rows[0]
+        with Site() as site, mock.patch.object(archive, "LOG_MAX", len(TEXT) - 1):
+            site.asked = 0
+            with mock.patch(
+                "urllib.request.urlopen",
+                return_value=io.BytesIO(logs[archive.path(r)]),
+            ):
+                self.assertIsNone(kept.read(r, time.monotonic() + 9))
 
     def test_without_a_token_as_before(self):
         self.assertEqual(self.look_up(None, Site()), ["3"])

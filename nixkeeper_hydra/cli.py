@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from . import archive, blocked, branches, digest, hydra, lastsuccess, page, reasons
@@ -41,6 +42,12 @@ MAX_LOGS = 600
 # into its timeout every hour, before it publishes. Past it, the log is
 # "other", saying so.
 LOG_SECONDS = 30
+# Logs read from our own archive (archive.py) at once, to judge them again
+# under newer rules: no need for Hydra's pace, nor to count in MAX_LOGS.
+ARCHIVE_AT_ONCE = 16
+# And at most so long a run, of its MAX_MINUTES: the builds never read, which
+# only Hydra has the logs of, need the rest.
+ARCHIVE_MINUTES = 10
 
 
 def look_up_blocked(rows, found, started):
@@ -162,20 +169,86 @@ def look_up_last_success(rows, never, started):
     return asked
 
 
+def judge(row, log, found):
+    """Put why row's build failed into found, from its log (hydra.Log, or
+    None: Hydra has none). One read before under older rules keeps what they
+    said when its log is gone or takes over LOG_SECONDS, marked read under
+    these so it isn't asked for again. Returns the reason."""
+    build = row["build"]
+    before = found.get(build)
+    again = before and before[0] == row["finished"]
+    if log is None:
+        if again:
+            found[build] = before[:3] + [reasons.VERSION]
+            return before[1]
+        reason, lines = reasons.NO_LOG, ""
+    else:
+        try:
+            reason, lines = reasons.classify(
+                log.tail, deadline=time.monotonic() + LOG_SECONDS
+            )
+        except reasons.TooSlow:
+            if again:
+                found[build] = before[:3] + [reasons.VERSION]
+                return before[1]
+            print(
+                f"::warning::build {build}: its log took over "
+                f"{LOG_SECONDS} s to classify, left as {reasons.OTHER}",
+                file=sys.stderr,
+            )
+            reason, lines = reasons.OTHER, f"not classified: over {LOG_SECONDS} s"
+    found[build] = [row["finished"], reason, lines, reasons.VERSION]
+    if reason == "haskellDeps":
+        found[build].append(reasons.missing_deps(log.tail))
+    return reason
+
+
+def judge_again(rows, found, started, kept):
+    """Judge rows, builds newer rules say better, from the logs kept,
+    ARCHIVE_AT_ONCE at a time, for ARCHIVE_MINUTES and within MAX_MINUTES
+    since started. One that can't be read there is left for Hydra, and so are
+    the rest once a whole batch can't. Returns how many were judged."""
+    judged = 0
+    deadline = min(time.monotonic() + ARCHIVE_MINUTES * 60, started + MAX_MINUTES * 60)
+    with ThreadPoolExecutor(ARCHIVE_AT_ONCE) as pool:
+        for at in range(0, len(rows), ARCHIVE_AT_ONCE):
+            if time.monotonic() > deadline:
+                break
+            batch = rows[at : at + ARCHIVE_AT_ONCE]
+            logs = list(pool.map(lambda row: kept.read(row, deadline), batch))
+            if not any(logs):
+                break
+            for row, log in zip(batch, logs, strict=True):
+                if log is not None and time.monotonic() <= deadline:
+                    kept.add(row, log, judge(row, log, found))
+                    judged += 1
+    return judged
+
+
 def look_up_reasons(rows, found, started, kept=None):
-    """Read the logs of the failed builds reasons.wanted picks, at most
-    MAX_LOGS and MAX_MINUTES since started, into found ({build: [finished,
-    reason, excerpt, version, missingDeps?]}); drop what it has on builds
-    that aren't failed any more. A log read again under newer rules
-    (reasons.outdated) that Hydra no longer has keeps what was read before.
-    Each log read is also added to kept (an archive.Archive), if given, and
-    then those of the failed builds it has no log of yet. Returns how many
-    were read."""
+    """Read the logs of the failed builds reasons.wanted picks into found
+    ({build: [finished, reason, excerpt, version, missingDeps?]}); drop what
+    it has on builds that aren't failed any more. Those only read again
+    under newer rules (reasons.outdated) come from kept (an
+    archive.Archive), if given and it has them; the others from Hydra, at
+    most MAX_LOGS and MAX_MINUTES since started. Each log read there is also
+    added to kept, and then those of the failed builds it has no log of yet.
+    Returns how many were read."""
     current = {r["build"] for r in rows if r["status"] == "failed"}
     for build in set(found) - current:
         del found[build]
     read = in_a_row = 0
     todo = reasons.wanted(rows, found)
+    if kept is not None:
+        # Not one Hydra built again since: its log here may be the old one's.
+        again = [
+            r
+            for r in todo
+            if (found.get(r["build"]) or [None])[0] == r["finished"]
+            and archive.path(r) in kept.logs
+        ]
+        read += judge_again(again, found, started, kept)
+        todo = reasons.wanted(rows, found)
     to_classify = {row["build"] for row in todo}
     if kept is not None:
         todo += [
@@ -201,42 +274,15 @@ def look_up_reasons(rows, found, started, kept=None):
             in_a_row += 1
             continue
         in_a_row = 0
+        if log is None and kept is not None and archive.path(row) in kept.logs:
+            # Gone from Hydra, and the archive couldn't be read this time: it
+            # still has it, for the next run.
+            continue
         read += 1
-        if row["build"] not in to_classify:  # only for the archive
-            kept.add(row, log, found[row["build"]][1])
-            continue
-        before = found.get(row["build"])
-        again = before and before[0] == row["finished"]
-        if log is None and again:
-            # Read again under newer rules, but gone: what was read stands,
-            # marked read under them, so it isn't asked for again.
-            found[row["build"]] = before[:3] + [reasons.VERSION]
-            if kept is not None:
-                kept.add(row, log, before[1])
-            continue
-        if log is None:
-            reason, lines = reasons.NO_LOG, ""
-        else:
-            try:
-                reason, lines = reasons.classify(
-                    log.tail, deadline=time.monotonic() + LOG_SECONDS
-                )
-            except reasons.TooSlow:
-                if again:
-                    # The same: what was read stands (the log still kept).
-                    found[row["build"]] = before[:3] + [reasons.VERSION]
-                    if kept is not None:
-                        kept.add(row, log, before[1])
-                    continue
-                print(
-                    f"::warning::build {row['build']}: its log took over "
-                    f"{LOG_SECONDS} s to classify, left as {reasons.OTHER}",
-                    file=sys.stderr,
-                )
-                reason, lines = reasons.OTHER, f"not classified: over {LOG_SECONDS} s"
-        found[row["build"]] = [row["finished"], reason, lines, reasons.VERSION]
-        if reason == "haskellDeps":
-            found[row["build"]].append(reasons.missing_deps(log.tail))
+        if row["build"] in to_classify:
+            reason = judge(row, log, found)
+        else:  # only for the archive
+            reason = found[row["build"]][1]
         if kept is not None:
             kept.add(row, log, reason)
     return read

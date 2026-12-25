@@ -24,8 +24,9 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
-from .hydra import USER_AGENT
+from .hydra import LOG_MAX, USER_AGENT, Deadline, Log
 
 URL = "https://build-logs.nixkeeper.com"
 INDEX = "build-logs.json.gz"
@@ -88,15 +89,46 @@ class Archive:
             and self.gone.get(row["build"]) != row["finished"]
         )
 
+    def read(self, row, deadline):
+        """The log kept of row's build (hydra.Log), or None when there's none
+        here or it can't be read by deadline (time.monotonic()'s): Hydra is
+        asked for it then. One the archive says it doesn't have leaves the
+        index, so it's sent again."""
+        where = path(row)
+        entry = self.logs.get(where)
+        if entry is None:
+            return None
+        request = urllib.request.Request(
+            f"{self.url}/{urllib.parse.quote(where)}",
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"},
+        )
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=TIMEOUT) as answer,
+                gzip.open(Deadline(answer, deadline)) as unpacked,
+            ):
+                # No log kept is longer (hydra.build_log).
+                body = unpacked.read(LOG_MAX + 1)
+            if len(body) > LOG_MAX:
+                raise OSError(f"over {LOG_MAX:,} bytes")
+        except (OSError, EOFError, zlib.error, http.client.HTTPException) as e:
+            print(f"  {where}: not read from the archive: {e}", file=sys.stderr)
+            if isinstance(e, urllib.error.HTTPError) and e.code == 404:
+                del self.logs[where]
+            return None
+        return Log(body, entry["bytes"], entry.get("truncated", False))
+
     def add(self, row, log, reason):
         """Send log (hydra.Log, or None: Hydra has none) of row's build, with
-        reason. One that can't be sent is left for the next run."""
+        reason. One that can't be sent is left for the next run; one already
+        kept only gets its reason in the index brought up to date."""
+        if (where := path(row)) in self.logs:
+            self.logs[where]["reason"] = reason
         if not self.wants(row) or self.down:
             return
         if log is None:
             self.gone[row["build"]] = row["finished"]
             return
-        where = path(row)
         body = gzip.compress(log.kept, compresslevel=9, mtime=0)
         try:
             self._put(where, body, reason, log.size)
