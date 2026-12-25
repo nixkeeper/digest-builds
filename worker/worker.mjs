@@ -86,7 +86,7 @@ async function write(request, env, key) {
   if (size > MAX_UPLOAD) return text("Too large.\n", 413);
   const reason = request.headers.get("x-log-reason") ?? "";
   const bytes = request.headers.get("x-log-bytes") ?? "";
-  if (!/^[A-Za-z]{1,40}$/.test(reason) || !/^\d{1,15}$/.test(bytes)) {
+  if (!/^[A-Za-z][A-Za-z0-9]{0,39}$/.test(reason) || !/^\d{1,15}$/.test(bytes)) {
     return text("Wrong x-log-reason or x-log-bytes.\n", 400);
   }
   await env.LOGS.put(key, request.body, { customMetadata: { reason, bytes } });

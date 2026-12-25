@@ -101,6 +101,8 @@ test("only logs, in a package's folder, of a size", async () => {
   }
   assert.equal((await put(LOG, { "content-length": "99999999" })).status, 413);
   assert.equal((await put(LOG, { "x-log-reason": "<b>" })).status, 400);
+  assert.equal((await put(LOG, { "x-log-reason": "4flit" })).status, 400);
+  assert.equal((await put(LOG, { "x-log-reason": "flit4" })).status, 201);
   assert.equal((await put(LOG, { "x-log-bytes": "" })).status, 400);
   assert.equal((await ask("/", { method: "POST" })).status, 405);
 });

@@ -45,6 +45,9 @@ LOG_SECONDS = 30
 # Logs read from our own archive (archive.py) at once, to judge them again
 # under newer rules: no need for Hydra's pace, nor to count in MAX_LOGS.
 ARCHIVE_AT_ONCE = 16
+# And at most so long a run, of its MAX_MINUTES: the builds never read, which
+# only Hydra has the logs of, need the rest.
+ARCHIVE_MINUTES = 10
 
 
 def look_up_blocked(rows, found, started):
@@ -202,20 +205,21 @@ def judge(row, log, found):
 
 def judge_again(rows, found, started, kept):
     """Judge rows, builds newer rules say better, from the logs kept,
-    ARCHIVE_AT_ONCE at a time within MAX_MINUTES since started. One that
-    can't be read there is left for Hydra, and so are the rest once a whole
-    batch can't. Returns how many were judged."""
+    ARCHIVE_AT_ONCE at a time, for ARCHIVE_MINUTES and within MAX_MINUTES
+    since started. One that can't be read there is left for Hydra, and so are
+    the rest once a whole batch can't. Returns how many were judged."""
     judged = 0
+    deadline = min(time.monotonic() + ARCHIVE_MINUTES * 60, started + MAX_MINUTES * 60)
     with ThreadPoolExecutor(ARCHIVE_AT_ONCE) as pool:
         for at in range(0, len(rows), ARCHIVE_AT_ONCE):
-            if time.monotonic() - started > MAX_MINUTES * 60:
+            if time.monotonic() > deadline:
                 break
             batch = rows[at : at + ARCHIVE_AT_ONCE]
-            logs = list(pool.map(kept.read, batch))
+            logs = list(pool.map(lambda row: kept.read(row, deadline), batch))
             if not any(logs):
                 break
             for row, log in zip(batch, logs, strict=True):
-                if log is not None:
+                if log is not None and time.monotonic() <= deadline:
                     kept.add(row, log, judge(row, log, found))
                     judged += 1
     return judged
@@ -236,8 +240,12 @@ def look_up_reasons(rows, found, started, kept=None):
     read = in_a_row = 0
     todo = reasons.wanted(rows, found)
     if kept is not None:
+        # Not one Hydra built again since: its log here may be the old one's.
         again = [
-            r for r in todo if r["build"] in found and archive.path(r) in kept.logs
+            r
+            for r in todo
+            if (found.get(r["build"]) or [None])[0] == r["finished"]
+            and archive.path(r) in kept.logs
         ]
         read += judge_again(again, found, started, kept)
         todo = reasons.wanted(rows, found)
@@ -266,6 +274,10 @@ def look_up_reasons(rows, found, started, kept=None):
             in_a_row += 1
             continue
         in_a_row = 0
+        if log is None and kept is not None and archive.path(row) in kept.logs:
+            # Gone from Hydra, and the archive couldn't be read this time: it
+            # still has it, for the next run.
+            continue
         read += 1
         if row["build"] in to_classify:
             reason = judge(row, log, found)
