@@ -155,9 +155,11 @@ RULES = (
     ),
     # nixpkgs' pythonMetadataCheckPhase: the installed package has another
     # name than the derivation's pname, or its version isn't one PEP 440 knows.
+    # At the line's start: importlib's PackageNotFoundError says the same of a
+    # package that isn't installed.
     Rule(
         "pythonName",
-        r"No package metadata was found for",
+        r"^No package metadata was found for",
         ("pythonMetadataCheckPhase",),
     ),
     Rule(

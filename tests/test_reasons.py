@@ -269,13 +269,15 @@ class Classify(unittest.TestCase):
                 self.assertEqual((found, lines.splitlines()[0]), (reason, line))
 
     def test_what_only_looks_like_a_reason(self):
-        """Passing tests' counts, a skipped test's "not installed", and a
-        command not found that stopped nothing."""
+        """Passing tests' counts, a skipped test's "not installed", a command
+        not found that stopped nothing, and a package that isn't installed."""
         for text in (
             "# FAIL:  0\n# ERROR: 0\nFail: 0\n Tests  632 passed (632)\n",
             "Executing pythonRuntimeDepsCheck\nChecking runtime dependencies for x\n"
             "SKIPPED [71] tests/x.py:90: node not installed - install Node.js\n",
             "bash: line 1: pkgutil: command not found\nmake: *** [deps] Error 1\n",
+            "Executing pythonMetadataCheckPhase\nimportlib.metadata."
+            "PackageNotFoundError: No package metadata was found for setuptools-scm\n",
         ):
             with self.subTest(text=text):
                 self.assertEqual(reasons.classify(text)[0], "other")
