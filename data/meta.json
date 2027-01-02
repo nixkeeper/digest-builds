@@ -1,0 +1,60 @@
+{
+  "blocked": {
+    "known": 2086,
+    "pending": 0
+  },
+  "buildLogs": {
+    "gzip": 205584328,
+    "kept": 22127,
+    "pending": 0
+  },
+  "builds": 206826,
+  "counts": {
+    "dependency": 2086,
+    "failed": 3212,
+    "ok": 200736,
+    "queued": 672,
+    "unfinished": 120
+  },
+  "eval": 1833716,
+  "fetchedAt": "2027-01-02T14:15:13+00:00",
+  "format": 1,
+  "lastSuccess": {
+    "known": 4097,
+    "never": 1321,
+    "pending": 0
+  },
+  "reasons": {
+    "by": {
+      "cargoDeps": 4,
+      "cmake": 25,
+      "compile": 754,
+      "compilerCrash": 23,
+      "configure": 52,
+      "flit4": 235,
+      "haskellDeps": 15,
+      "header": 50,
+      "home": 2,
+      "link": 35,
+      "lisp": 8,
+      "missingFile": 46,
+      "missingTool": 10,
+      "noLog": 1,
+      "npm": 18,
+      "other": 246,
+      "patch": 5,
+      "pyo3": 63,
+      "pytest": 45,
+      "pythonDeps": 231,
+      "pythonImport": 102,
+      "pythonMetadata": 229,
+      "pythonName": 329,
+      "substitute": 6,
+      "symlinks": 2,
+      "tests": 676
+    },
+    "known": 3212,
+    "pending": 0
+  },
+  "revision": "32edf2ca9d063ccec48a962100f151e91a5e9e81"
+}
